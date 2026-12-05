@@ -17,7 +17,14 @@
   .tab { flex:none; border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 14px; font-size:14px; color:var(--tx); }
   .tab.on { background:var(--g); border-color:var(--g); color:#fff; }
   .tab .n { margin-left:4px; font-size:12px; opacity:.8; }
-  main { padding:8px 0 96px; }
+  main { padding:8px 0 150px; }
+  .bottom { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); z-index:4; }
+  .suggest { display:flex; gap:6px; overflow-x:auto; padding:10px 12px 0; scrollbar-width:none; }
+  .suggest:empty { display:none; }
+  .suggest .hint { flex:none; font-size:12px; color:var(--sub); align-self:center; margin-right:2px; }
+  .sg { flex:none; border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; font-size:14px; color:var(--tx); }
+  .sg.due { border-color:#f0b429; background:#fff8e6; }
+  .sg .pl { font-size:11px; color:var(--sub); margin-left:4px; }
   .item { display:flex; align-items:center; background:#fff; border-bottom:1px solid var(--line); }
   .item .chk { flex:1; display:flex; align-items:center; gap:12px; padding:14px 16px; border:none; background:none; font-size:16px; text-align:left; color:var(--tx); }
   .box { width:22px; height:22px; border:2px solid #c4c8cd; border-radius:6px; flex:none; display:flex; align-items:center; justify-content:center; color:#fff; font-size:14px; }
@@ -26,7 +33,7 @@
   .more { border:none; background:none; color:var(--sub); font-size:20px; padding:12px 16px; }
   .empty { text-align:center; color:var(--sub); padding:48px 16px; font-size:14px; }
   .sep { font-size:12px; color:var(--sub); padding:14px 16px 6px; }
-  .addbar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--line); }
+  .addbar { display:flex; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .addbar input { flex:1; font-size:16px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; }
   .btn { border:none; background:var(--g); color:#fff; font-size:15px; padding:10px 16px; border-radius:10px; }
   .btn.ghost { background:#fff; color:var(--tx); border:1px solid var(--line); }
@@ -50,10 +57,13 @@
   <div class="tabs" id="tabs"></div>
 </header>
 <main id="main"><div class="msg">読み込み中…</div></main>
-<form class="addbar" id="addForm">
-  <input id="addInput" placeholder="品目を追加（スペース区切りで複数）" autocomplete="off">
-  <button class="btn" type="submit">追加</button>
-</form>
+<div class="bottom">
+  <div class="suggest" id="suggest"></div>
+  <form class="addbar" id="addForm">
+    <input id="addInput" placeholder="品目を追加（スペース区切りで複数）" autocomplete="off">
+    <button class="btn" type="submit">追加</button>
+  </form>
+</div>
 
 <div class="sheet-bg" id="itemSheet"><div class="sheet" id="itemSheetBody"></div></div>
 <div class="sheet-bg" id="placeSheet"><div class="sheet" id="placeSheetBody"></div></div>
@@ -65,7 +75,8 @@ const LIFF_ID = '2013008955-GXSZXHQS';
 const API_URL = 'https://script.google.com/macros/s/AKfycbx9SBj6cC8YV8ZZtGV9XUi1eaGF9alJzw2GQfAMKg6S1oMO8-NtWpW_raphRunrmE1J1g/exec';
 // =========================================
 
-let state = { places: [], items: [] };
+let state = { places: [], items: [], candidates: [], history: [] };
+const baseName = s => (String(s || '').trim().split(/[\s　(（×]/)[0] || String(s || '').trim());
 let current = localStorage.getItem('place') || '';
 let seq = 0;
 
@@ -103,6 +114,7 @@ function render() {
     tabs.append(b);
   });
 
+  renderSuggest();
   const main = $('main'); main.innerHTML = '';
   const list = state.items.filter(i => i.place === current);
   const todo = list.filter(i => !i.done).sort((a, b) => a.addedAt - b.addedAt);
@@ -112,11 +124,42 @@ function render() {
   if (done.length) { main.append(el('div', 'sep', '購入済み（タップで戻す）')); done.forEach(i => main.append(itemRow(i))); }
 }
 
+// 入力が空なら今のタブの定番・そろそろ、入力中なら過去に買ったものから補完
+function renderSuggest() {
+  const box = $('suggest'); box.innerHTML = '';
+  const q = $('addInput').value.trim();
+  const onList = new Set(state.items.filter(i => !i.done).map(i => baseName(i.name)));
+  let list;
+  if (q) {
+    list = (state.history || [])
+      .filter(h => h.name.includes(q) && !onList.has(h.name))
+      .sort((a, b) => (b.name.startsWith(q) - a.name.startsWith(q)) || (b.staple - a.staple))
+      .slice(0, 10);
+  } else {
+    list = (state.candidates || []).filter(c => c.place === current && !onList.has(c.name));
+    if (list.length) box.append(el('span', 'hint', 'よく買う'));
+  }
+  list.forEach(c => {
+    const b = el('button', 'sg' + (c.due ? ' due' : ''), (c.due ? '⏰ ' : '') + c.name);
+    if (c.place !== current) b.append(el('span', 'pl', c.place));
+    b.onclick = () => addItem(c.name, c.place, !!q);
+    box.append(b);
+  });
+}
+
+function addItem(name, place, clearInput) {
+  state.items.push({ id: 'tmp' + Date.now(), name, place, done: false, addedAt: Date.now() });
+  if (clearInput) $('addInput').value = '';
+  render();
+  toast(place + 'に追加しました');
+  api('add', { name, place });
+}
+
 function itemRow(i) {
   const row = el('div', 'item' + (i.done ? ' done' : ''));
   const chk = el('button', 'chk');
   chk.append(el('span', 'box', i.done ? '✓' : ''), el('span', 'name', i.name));
-  chk.onclick = () => { i.done = !i.done; render(); api('toggle', { id: i.id, done: i.done }); };
+  chk.onclick = () => { if (String(i.id).startsWith('tmp')) return; i.done = !i.done; render(); api('toggle', { id: i.id, done: i.done }); };
   const more = el('button', 'more', '⋯'); more.setAttribute('aria-label', 'その他');
   more.onclick = () => openItemSheet(i);
   row.append(chk, more);
@@ -132,7 +175,12 @@ function openItemSheet(i) {
     c.onclick = () => { i.place = p; closeSheets(); render(); toast(p + 'に移動しました'); api('move', { id: i.id, place: p }); };
     chips.append(c);
   });
-  b.append(chips, el('div', 'label', ''));
+  b.append(chips, el('div', 'label', '定番'));
+  const h = (state.history || []).find(x => x.name === baseName(i.name));
+  const staple = !!(h && h.staple);
+  const pin = el('button', 'btn ghost', staple ? '★ 定番から外す' : '☆ 定番にする');
+  pin.onclick = () => { closeSheets(); toast(staple ? '定番から外しました' : '定番にしました'); api('pin', { name: i.name, pinned: !staple }); };
+  b.append(pin, el('div', 'label', ''));
   const del = el('button', 'btn danger', 'リストから削除');
   del.onclick = () => { state.items = state.items.filter(x => x.id !== i.id); closeSheets(); render(); api('delete', { id: i.id }); };
   b.append(del);
@@ -174,9 +222,12 @@ $('addForm').onsubmit = e => {
   e.preventDefault();
   const v = $('addInput').value.trim(); if (!v) return;
   $('addInput').value = '';
+  v.split(/[\s　、,，]+/).filter(Boolean).forEach(n => state.items.push({ id: 'tmp' + Math.random(), name: n, place: current, done: false, addedAt: Date.now() }));
+  render();
   toast(current + 'に追加しました');
   api('add', { name: v, place: current });
 };
+$('addInput').addEventListener('input', renderSuggest);
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && liff.isLoggedIn()) api('list'); });
 
