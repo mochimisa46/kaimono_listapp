@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>買い物リスト</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script src="config.js"></script>
 <style>
   :root { --g:#06c755; --gd:#05a046; --bg:#f5f6f7; --line:#e3e5e8; --tx:#1f2328; --sub:#6b7280; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -48,6 +49,11 @@
   .row input { flex:1; font-size:16px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; }
   .row .iconbtn { border:1px solid var(--line); border-radius:8px; font-size:16px; }
   .msg { text-align:center; padding:48px 16px; color:var(--sub); }
+  .th { flex:none; width:44px; height:44px; border-radius:8px; object-fit:cover; border:1px solid var(--line); margin-right:2px; padding:0; background:#eee; }
+  .viewer { position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center; z-index:30; flex-direction:column; gap:12px; }
+  .viewer.show { display:flex; }
+  .viewer img { max-width:94vw; max-height:78vh; border-radius:10px; }
+  .viewer .cap { color:#fff; font-size:15px; }
   .toast { position:fixed; left:50%; bottom:84px; transform:translateX(-50%); background:#333; color:#fff; font-size:13px; padding:8px 14px; border-radius:999px; display:none; z-index:20; }
 </style>
 </head>
@@ -68,12 +74,12 @@
 <div class="sheet-bg" id="itemSheet"><div class="sheet" id="itemSheetBody"></div></div>
 <div class="sheet-bg" id="placeSheet"><div class="sheet" id="placeSheetBody"></div></div>
 <div class="toast" id="toast"></div>
+<div class="viewer" id="viewer"><img id="viewerImg" alt=""><div class="cap" id="viewerCap"></div></div>
+<input type="file" id="photoInput" accept="image/*" style="display:none">
 
 <script>
-// ===== 設定（自分の値に書き換える） =====
-const LIFF_ID = '2013008955-GXSZXHQS';
-const API_URL = 'https://script.google.com/macros/s/AKfycbx9SBj6cC8YV8ZZtGV9XUi1eaGF9alJzw2GQfAMKg6S1oMO8-NtWpW_raphRunrmE1J1g/exec';
-// =========================================
+// 設定は config.js に書く（index.html を更新しても書き換え不要）
+const { LIFF_ID, API_URL } = window.APP_CONFIG || {};
 
 let state = { places: [], items: [], candidates: [], history: [] };
 const baseName = s => (String(s || '').trim().split(/[\s　(（×]/)[0] || String(s || '').trim());
@@ -88,13 +94,17 @@ function toast(s) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.style.display = 'none', 1800);
 }
 
-async function api(action, data = {}) {
-  const my = ++seq;
+async function rawApi(action, data = {}) {
   const res = await fetch(API_URL, {
     method: 'POST',
     body: JSON.stringify({ action, idToken: liff.getIDToken(), ...data }), // text/plain で送るとCORSの事前確認が不要
   });
-  const json = await res.json();
+  return res.json();
+}
+
+async function api(action, data = {}) {
+  const my = ++seq;
+  const json = await rawApi(action, data);
   if (json.error === 'invalid_token') { liff.logout(); liff.login({ redirectUri: location.href }); return; }
   if (json.error === 'not_registered') { $('main').innerHTML = ''; $('main').append(el('div', 'msg', 'トークで「登録 合言葉」を送ってから開き直してください。')); return; }
   if (json.error) { toast('エラー: ' + json.error); return; }
@@ -162,13 +172,40 @@ function itemRow(i) {
   chk.onclick = () => { if (String(i.id).startsWith('tmp')) return; i.done = !i.done; render(); api('toggle', { id: i.id, done: i.done }); };
   const more = el('button', 'more', '⋯'); more.setAttribute('aria-label', 'その他');
   more.onclick = () => openItemSheet(i);
-  row.append(chk, more);
+  row.append(chk);
+  if (i.thumb) {
+    const th = el('img', 'th'); th.src = i.thumb; th.alt = i.name + 'の写真';
+    th.onclick = () => openViewer(i);
+    row.append(th);
+  }
+  row.append(more);
   return row;
 }
 
 function openItemSheet(i) {
   const b = $('itemSheetBody'); b.innerHTML = '';
-  b.append(el('h2', '', i.name), el('div', 'label', '場所を移動'));
+  b.append(el('div', 'label', '名前'));
+  const nameRow = el('div', 'row');
+  const ni = el('input'); ni.value = i.name;
+  const save = el('button', 'btn', '保存');
+  save.onclick = () => {
+    const v = ni.value.trim();
+    if (!v || v === i.name) return closeSheets();
+    i.name = v; closeSheets(); render(); toast('名前を変更しました');
+    api('rename', { id: i.id, name: v });
+  };
+  nameRow.append(ni, save);
+  b.append(nameRow, el('div', 'label', '写真'));
+  const pr = el('div', 'chips');
+  const take = el('button', 'btn ghost', i.photoId ? '📷 写真を変える' : '📷 写真を付ける');
+  take.onclick = () => { photoTarget = i; closeSheets(); $('photoInput').value = ''; $('photoInput').click(); };
+  pr.append(take);
+  if (i.photoId) {
+    const rm = el('button', 'btn ghost', '写真を外す');
+    rm.onclick = () => { i.photoId = ''; i.thumb = ''; closeSheets(); render(); api('removePhoto', { id: i.id }); };
+    pr.append(rm);
+  }
+  b.append(pr, el('div', 'label', '場所を移動'));
   const chips = el('div', 'chips');
   state.places.filter(p => p !== i.place).forEach(p => {
     const c = el('button', 'btn ghost', p);
@@ -213,6 +250,61 @@ function openPlaceSheet() {
   b.append(el('div', 'label', '場所を追加'), addRow);
   $('placeSheet').classList.add('show');
 }
+
+// ===== 写真 =====
+let photoTarget = null;
+const photoCache = {};
+
+function loadImage(file) {
+  return new Promise((ok, ng) => {
+    const img = new Image();
+    img.onload = () => ok(img);
+    img.onerror = ng;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+function resize(img, max, quality) {
+  const r = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * r);
+  c.height = Math.round(img.naturalHeight * r);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', quality);
+}
+
+$('photoInput').addEventListener('change', async () => {
+  const file = $('photoInput').files[0];
+  const target = photoTarget;
+  if (!file || !target) return;
+  try {
+    const img = await loadImage(file);
+    const full = resize(img, 1024, 0.8);
+    const thumb = resize(img, 160, 0.7);
+    target.thumb = thumb; target.photoId = 'uploading';
+    photoCache[target.id] = full;
+    render();
+    toast('写真を保存しています…');
+    await api('photo', { id: target.id, data: full.split(',')[1], thumb });
+    toast('写真を付けました');
+  } catch (e) {
+    toast('写真を保存できませんでした');
+  }
+});
+
+async function openViewer(i) {
+  $('viewerCap').textContent = i.name;
+  $('viewerImg').src = photoCache[i.photoId] || photoCache[i.id] || i.thumb;
+  $('viewer').classList.add('show');
+  if (!photoCache[i.photoId] && i.photoId && i.photoId !== 'uploading') {
+    const json = await rawApi('getPhoto', { fileId: i.photoId });
+    if (json.photo) {
+      photoCache[i.photoId] = json.photo;
+      if ($('viewer').classList.contains('show') && $('viewerCap').textContent === i.name) $('viewerImg').src = json.photo;
+    }
+  }
+}
+$('viewer').onclick = () => $('viewer').classList.remove('show');
 
 function closeSheets() { document.querySelectorAll('.sheet-bg').forEach(s => s.classList.remove('show')); }
 document.querySelectorAll('.sheet-bg').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
