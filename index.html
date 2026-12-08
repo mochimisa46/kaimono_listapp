@@ -67,6 +67,14 @@
   .viewer.show { display:flex; }
   .viewer img { max-width:94vw; max-height:74vh; border-radius:10px; }
   .viewer .cap { color:#fff; font-size:15px; text-align:center; padding:0 16px; white-space:pre-line; }
+  .req { flex:none; font-size:11px; color:#92400e; background:#fff8e6; border:1px solid #f0b429; border-radius:999px; padding:1px 7px; margin-right:6px; vertical-align:2px; }
+  .banner { margin:8px 12px 0; padding:8px 12px; border-radius:10px; background:#eef7f0; color:#1e5130; font-size:13px; }
+  .rbar { display:none; gap:8px; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); }
+  body.reqmode .rbar { display:flex; }
+  body.reqmode .addbar, body.reqmode .suggest, body.reqmode .tabs, body.reqmode .tools { display:none; }
+  .rbar .btn { flex:1; }
+  .rhint { font-size:13px; color:var(--sub); padding:10px 16px 0; line-height:1.6; }
+  .item.sel .box { background:#f0b429; border-color:#f0b429; }
   .toast { position:fixed; left:50%; bottom:130px; transform:translateX(-50%); background:#333; color:#fff; font-size:13px; padding:8px 14px; border-radius:999px; display:none; z-index:20; white-space:nowrap; }
 </style>
 </head>
@@ -78,6 +86,7 @@
 <main id="main"><div class="msg">読み込み中…</div></main>
 <div class="bottom">
   <div class="suggest" id="suggest"></div>
+  <div class="rbar"><button class="btn ghost" id="reqCancel" type="button" style="flex:0 0 auto">やめる</button><button class="btn" id="reqSend" type="button">家族に頼む</button></div>
   <form class="addbar" id="addForm">
     <input id="addInput" placeholder="品目を追加（例: 牛乳2本 卵）" autocomplete="off">
     <button class="btn" type="submit">追加</button>
@@ -99,6 +108,12 @@ const ALL = '__all__';
 const COLORS = ['#1D9E75', '#D85A30', '#7F77DD', '#BA7517', '#D4537E', '#378ADD', '#639922', '#888780'];
 
 let state = { places: [], items: [], candidates: [], history: [] };
+let reqMode = false;
+let reqSel = new Set();      // 頼む品目ID
+let reqAdd = new Set();      // リストにない「そろそろ」品目の名前
+let reqInit = false;
+const dayKey = (t) => { const d = t ? new Date(t) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const isReq = i => i.reqDay && i.reqDay === dayKey();
 let current = localStorage.getItem('place') || '';
 let seq = 0;
 
@@ -144,6 +159,7 @@ async function api(action, data = {}) {
 /* ===== 一覧 ===== */
 
 function render() {
+  if (reqMode) return renderRequest();
   if (current !== ALL && !state.places.includes(current)) current = state.places[0] || ALL;
   localStorage.setItem('place', current);
 
@@ -165,9 +181,11 @@ function render() {
   const main = $('main'); main.innerHTML = '';
   const order = p => state.places.indexOf(p);
   const list = state.items.filter(i => current === ALL || i.place === current);
-  const sortFn = (a, b) => (current === ALL ? order(a.place) - order(b.place) : 0) || a.addedAt - b.addedAt;
+  const sortFn = (a, b) => (isReq(b) - isReq(a)) || (current === ALL ? order(a.place) - order(b.place) : 0) || a.addedAt - b.addedAt;
   const todo = list.filter(i => !i.done).sort(sortFn);
   const done = list.filter(i => i.done).sort(sortFn);
+  const shopper = state.shopper && userOf(state.shopper);
+  if (shopper) main.append(el('div', 'banner', (state.shopper === state.me ? 'あなた' : shopper.name + 'さん') + 'が今日の買い物に行きます'));
   if (!list.length) { main.append(el('div', 'empty', current === ALL ? '買うものはありません' : current + 'で買うものはありません')); return; }
   todo.forEach(i => main.append(itemRow(i)));
   if (done.length) { main.append(el('div', 'sep', '購入済み（タップで戻す）')); done.forEach(i => main.append(itemRow(i))); }
@@ -178,6 +196,7 @@ function itemRow(i) {
   if (current === ALL) row.style.borderLeftColor = colorOf(i.place);
   const chk = el('button', 'chk');
   const txt = el('span', 'txt');
+  if (isReq(i) && !i.done) txt.append(el('span', 'req', '頼まれ'));
   txt.append(el('span', 'name', i.name));
   if (i.qty) txt.append(el('span', 'qty', i.qty));
   if (i.product) {
@@ -274,6 +293,82 @@ function openDupSheet(dups) {
   b.append(cancel);
   $('dupSheet').classList.add('show');
 }
+
+/* ===== 買ってきて（頼むものを選ぶ） ===== */
+
+function enterRequest() {
+  reqMode = true; reqInit = false;
+  document.body.classList.add('reqmode');
+  if (state.places.length) render();
+}
+
+function exitRequest() {
+  reqMode = false;
+  document.body.classList.remove('reqmode');
+  document.querySelector('.top h1').textContent = '買い物リスト';
+  history.replaceState(null, '', location.pathname);
+  render();
+}
+
+// 最初のチェック：前回頼んだあとに入れたもの（今日まだ頼んでいなければ今日入れたもの）＋そろそろのもの
+function initRequestSelection() {
+  const since = state.myLastRequestAt || 0;
+  reqSel = new Set(state.items.filter(i => !i.done && (since ? i.addedAt > since : dayKey(i.addedAt) === dayKey()) && !isReq(i)).map(i => i.id));
+  reqAdd = new Set((state.candidates || []).filter(c => c.due).map(c => c.name));
+  reqInit = true;
+}
+
+function renderRequest() {
+  if (!reqInit) initRequestSelection();
+  document.querySelector('.top h1').textContent = '買ってきて';
+  $('tabs').innerHTML = '';
+  const main = $('main'); main.innerHTML = '';
+  main.append(el('div', 'rhint', '今日ほしいものを選んで、家族に頼みます。今日入れたものと、そろそろのものは選んであります。'));
+  const order = p => state.places.indexOf(p);
+  const open = state.items.filter(i => !i.done).sort((a, b) => order(a.place) - order(b.place) || a.addedAt - b.addedAt);
+  if (!open.length && !(state.candidates || []).some(c => c.due)) main.append(el('div', 'empty', 'リストに品目がありません'));
+  open.forEach(i => {
+    const row = el('div', 'item' + (reqSel.has(i.id) ? ' sel' : ''));
+    row.style.borderLeftColor = colorOf(i.place);
+    const chk = el('button', 'chk');
+    const txt = el('span', 'txt');
+    if (isReq(i)) txt.append(el('span', 'req', '頼み済み'));
+    txt.append(el('span', 'name', i.name));
+    if (i.qty) txt.append(el('span', 'qty', i.qty));
+    chk.append(el('span', 'box', reqSel.has(i.id) ? '✓' : ''), txt);
+    chk.onclick = () => { reqSel.has(i.id) ? reqSel.delete(i.id) : reqSel.add(i.id); render(); };
+    row.append(chk);
+    const who = whoBadge(i.addedBy); if (who) { who.style.marginRight = '14px'; row.append(who); }
+    main.append(row);
+  });
+  const due = (state.candidates || []).filter(c => c.due && !isOpen(c.name));
+  if (due.length) {
+    main.append(el('div', 'sep', 'そろそろ（リストにないもの）'));
+    due.forEach(c => {
+      const row = el('div', 'item' + (reqAdd.has(c.name) ? ' sel' : ''));
+      row.style.borderLeftColor = colorOf(c.place);
+      const chk = el('button', 'chk');
+      const txt = el('span', 'txt'); txt.append(el('span', 'name', '⏰ ' + c.name));
+      chk.append(el('span', 'box', reqAdd.has(c.name) ? '✓' : ''), txt);
+      chk.onclick = () => { reqAdd.has(c.name) ? reqAdd.delete(c.name) : reqAdd.add(c.name); render(); };
+      row.append(chk); main.append(row);
+    });
+  }
+  const n = reqSel.size + reqAdd.size;
+  $('reqSend').textContent = n ? '家族に頼む（' + n + '品）' : '品目を選んでください';
+}
+
+$('reqCancel').onclick = exitRequest;
+$('reqSend').onclick = async () => {
+  if (!reqSel.size && !reqAdd.size) return toast('頼むものを選んでください');
+  const ids = [...reqSel], add = [...reqAdd];
+  $('reqSend').textContent = '送っています…';
+  const json = await rawApi('request', { ids, add });
+  if (json.error) return toast('送れませんでした: ' + json.error);
+  state = json;
+  exitRequest();
+  toast(json.sent ? '頼みました' : '送る相手がいませんでした');
+};
 
 /* ===== 品目の詳細 ===== */
 
@@ -457,8 +552,16 @@ $('allBtn').onclick = () => { current = ALL; render(); window.scrollTo(0, 0); };
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && liff.isLoggedIn()) api('list'); });
 
+function wantsRequestMode() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('mode') === 'request') return true;
+  const st = q.get('liff.state'); // LIFFの初回リダイレクトでは liff.state にクエリが入る
+  return !!(st && decodeURIComponent(st).includes('mode=request'));
+}
+
 liff.init({ liffId: LIFF_ID }).then(() => {
   if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+  if (wantsRequestMode()) enterRequest();
   api('list');
 }).catch(err => { $('main').innerHTML = ''; $('main').append(el('div', 'msg', 'LIFFの初期化に失敗しました: ' + err.message)); });
 </script>
