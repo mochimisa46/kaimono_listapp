@@ -31,6 +31,7 @@
   .prod .al { color:#b45309; }
   .item.done .name, .item.done .qty { text-decoration:line-through; color:#9aa0a6; }
   .more { border:none; background:none; color:var(--sub); font-size:20px; padding:12px 14px; }
+  .who { flex:none; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:600; object-fit:cover; margin-left:6px; }
   .th { flex:none; width:44px; height:44px; border-radius:8px; object-fit:cover; border:1px solid var(--line); background:#eee; }
   .empty { text-align:center; color:var(--sub); padding:48px 16px; font-size:14px; }
   .sep { font-size:12px; color:var(--sub); padding:14px 16px 6px; }
@@ -102,6 +103,14 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const norm = s => String(s || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
 const colorOf = p => COLORS[Math.max(0, state.places.indexOf(p)) % COLORS.length];
+const userOf = key => (state.users || []).find(u => u.id === key) || (state.users || []).find(u => u.name === key);
+function whoBadge(key) {
+  const u = userOf(key);
+  if (!u) return null;
+  if (u.icon) { const img = el('img', 'who'); img.src = u.icon; img.alt = u.name; return img; }
+  const b = el('span', 'who', u.label); b.style.background = u.bg; b.style.color = u.fg; b.title = u.name;
+  return b;
+}
 const histOf = name => (state.history || []).find(h => norm(h.name) === norm(name));
 const isOpen = name => state.items.find(i => !i.done && norm(i.name) === norm(name));
 
@@ -180,6 +189,8 @@ function itemRow(i) {
     th.onclick = () => openViewer(i);
     row.append(th);
   }
+  const who = whoBadge(i.addedBy);
+  if (who) row.append(who);
   const more = el('button', 'more', '⋯'); more.setAttribute('aria-label', 'その他');
   more.onclick = () => { if (!String(i.id).startsWith('tmp')) openItemSheet(i); };
   row.append(more);
@@ -266,6 +277,11 @@ function openItemSheet(i, focus) {
   const h = histOf(i.name);
 
   b.append(el('h2', '', i.name));
+  const u = userOf(i.addedBy);
+  if (u) {
+    const d = new Date(i.addedAt);
+    b.append(el('p', '', `${u.name}さんが ${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} に追加`));
+  }
   const grid = el('div', 'grid');
   const fName = el('input', 'field'); fName.value = i.name;
   const fQty = el('input', 'field'); fQty.value = i.qty || ''; fQty.placeholder = '2本、300g、Lサイズ など';
