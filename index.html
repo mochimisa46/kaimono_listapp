@@ -14,6 +14,9 @@
   .top { display:flex; align-items:center; justify-content:space-between; padding:12px 16px 6px; }
   .top h1 { font-size:17px; margin:0; font-weight:600; }
   .iconbtn { border:none; background:none; font-size:20px; padding:4px 8px; color:var(--sub); }
+  .tools { display:flex; align-items:center; gap:6px; }
+  .allbtn { border:1px solid var(--line); background:#fff; border-radius:999px; padding:5px 12px; font-size:13px; color:var(--tx); }
+  .allbtn.on { background:var(--tx); border-color:var(--tx); color:#fff; }
   .tabs { display:flex; gap:6px; overflow-x:auto; padding:6px 12px 10px; scrollbar-width:none; }
   .tab { flex:none; display:flex; align-items:center; gap:6px; border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 14px; font-size:14px; color:var(--tx); }
   .tab.on { background:var(--tx); border-color:var(--tx); color:#fff; }
@@ -69,7 +72,7 @@
 </head>
 <body>
 <header>
-  <div class="top"><h1>買い物リスト</h1><button class="iconbtn" id="gear" aria-label="場所の設定">⚙︎</button></div>
+  <div class="top"><h1>買い物リスト</h1><div class="tools"><button class="allbtn" id="allBtn">すべて</button><button class="iconbtn" id="gear" aria-label="場所の設定">⚙︎</button></div></div>
   <div class="tabs" id="tabs"></div>
 </header>
 <main id="main"><div class="msg">読み込み中…</div></main>
@@ -154,7 +157,9 @@ function render() {
     tabs.append(b);
   };
   state.places.forEach(p => tab(p, p, state.items.filter(i => i.place === p && !i.done).length, colorOf(p)));
-  tab(ALL, 'すべて', state.items.filter(i => !i.done).length);
+  const total = state.items.filter(i => !i.done).length;
+  $('allBtn').textContent = 'すべて' + (total ? ' ' + total : '');
+  $('allBtn').classList.toggle('on', current === ALL);
 
   renderSuggest();
   const main = $('main'); main.innerHTML = '';
@@ -448,6 +453,7 @@ function openPlaceSheet() {
 function closeSheets() { document.querySelectorAll('.sheet-bg').forEach(s => s.classList.remove('show')); }
 document.querySelectorAll('.sheet-bg').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
 $('gear').onclick = openPlaceSheet;
+$('allBtn').onclick = () => { current = ALL; render(); window.scrollTo(0, 0); };
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && liff.isLoggedIn()) api('list'); });
 
