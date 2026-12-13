@@ -113,7 +113,7 @@ let reqSel = new Set();      // 頼む品目ID
 let reqAdd = new Set();      // リストにない「そろそろ」品目の名前
 let reqInit = false;
 const dayKey = (t) => { const d = t ? new Date(t) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-const isReq = i => i.reqDay && i.reqDay === dayKey();
+const isReq = i => !!i.reqId && !i.done;
 let current = localStorage.getItem('place') || '';
 let seq = 0;
 
@@ -312,7 +312,8 @@ function exitRequest() {
 
 // 最初のチェック：前回頼んだあとに入れたもの（今日まだ頼んでいなければ今日入れたもの）＋そろそろのもの
 function initRequestSelection() {
-  const since = state.myLastRequestAt || 0;
+  // 今日すでに頼んでいれば、そのあとに入れたもの。まだなら今日入れたもの
+  const since = state.myLastRequestAt && dayKey(state.myLastRequestAt) === dayKey() ? state.myLastRequestAt : 0;
   reqSel = new Set(state.items.filter(i => !i.done && (since ? i.addedAt > since : dayKey(i.addedAt) === dayKey()) && !isReq(i)).map(i => i.id));
   reqAdd = new Set((state.candidates || []).filter(c => c.due).map(c => c.name));
   reqInit = true;
