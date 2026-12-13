@@ -145,6 +145,21 @@ const productsOf = name => (state.products || []).filter(p => norm(p.name) === n
   .sort((a, b) => (b.always - a.always) || (b.last - a.last));
 const sameProduct = (i, p) => p && ((p.product && norm(p.product) === norm(i.product)) || (!p.product && p.photoId && p.photoId === i.photoId));
 const alwaysOf = name => productsOf(name).find(p => p.always);
+const thumbCache = {}; // 商品カードの写真（⋯ を開いたときに取りに行く）
+
+// その品目の商品カードの写真を取ってきて、表示中のカードに入れる
+async function loadProductThumbs(name, boxes) {
+  const need = productsOf(name).filter(p => p.hasThumb && !thumbCache[p.key]);
+  if (need.length) {
+    const json = await rawApi('products', { name });
+    (json.products || []).forEach(p => { if (p.thumb) thumbCache[p.key] = p.thumb; });
+  }
+  Object.keys(boxes).forEach(key => {
+    if (!thumbCache[key]) return;
+    const im = el('img', 'pimg'); im.src = thumbCache[key]; im.alt = '';
+    boxes[key].replaceWith(im);
+  });
+}
 const histOf = name => (state.history || []).find(h => norm(h.name) === norm(name));
 const isOpen = name => state.items.find(i => !i.done && norm(i.name) === norm(name));
 
@@ -438,13 +453,15 @@ function openItemSheet(i, focus) {
   // 前に買った商品（タップで付ける・長押しでいつもこれ／消す）
   b.append(el('div', 'label', '前に買った商品（タップで付ける）'));
   const plist = productsOf(i.name);
+  const boxes = {};
   const menu = el('div', 'pmenu'); menu.style.display = 'none';
   if (plist.length) {
     const row = el('div', 'pcards');
     plist.forEach(p => {
       const c = el('button', 'pcard' + (sameProduct(i, p) ? ' cur' : ''));
-      if (p.thumb) { const im = el('img', 'pimg'); im.src = p.thumb; im.alt = p.product || i.name; c.append(im); }
-      else c.append(el('div', 'pimg', (i.name || '?').slice(0, 1)));
+      const box = el('div', 'pimg', (i.name || '?').slice(0, 1)); // 写真が届くまでは頭文字
+      if (p.hasThumb) boxes[p.key] = box;
+      c.append(box);
       const cap = el('div', 'pcap');
       if (p.always) cap.append(el('span', 'pal', '★ いつもこれ'), el('br'));
       cap.append(el('span', '', p.product || '商品名なし'));
@@ -462,13 +479,14 @@ function openItemSheet(i, focus) {
       c.addEventListener('contextmenu', e => e.preventDefault());
       c.onclick = () => {
         if (longed) return;
-        Object.assign(i, { product: p.product, photoId: p.photoId, thumb: p.thumb });
+        Object.assign(i, { product: p.product, photoId: p.photoId, thumb: thumbCache[p.key] || '' });
         closeSheets(); render(); toast((p.product || '前の商品') + ' を付けました');
         api('applyProduct', { id: i.id, key: p.key });
       };
       row.append(c);
     });
     b.append(row, menu);
+    loadProductThumbs(i.name, boxes);
   } else {
     b.append(el('p', '', '商品名か写真を付けて買うと、ここに残ります。'));
   }
