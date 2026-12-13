@@ -75,6 +75,18 @@
   .rbar .btn { flex:1; }
   .rhint { font-size:13px; color:var(--sub); padding:10px 16px 0; line-height:1.6; }
   .item.sel .box { background:#f0b429; border-color:#f0b429; }
+  .pcards { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; scrollbar-width:none; }
+  .pcard { flex:none; width:108px; display:flex; flex-direction:column; justify-content:flex-start; align-items:stretch; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#fff; padding:0; text-align:left; color:var(--tx); -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  .pcard.cur { border:2px solid var(--g); }
+  .pcard .pimg { flex:none; width:100%; height:78px; object-fit:cover; display:flex; align-items:center; justify-content:center; background:#E6F1FB; color:#0C447C; font-size:26px; font-weight:600; }
+  .pcard .pcap { padding:6px 8px 8px; font-size:12px; line-height:1.4; }
+  .pcard .pcap small { display:block; font-size:10px; color:var(--sub); margin-top:2px; }
+  .pcard .pal { display:inline-block; font-size:10px; color:#854F0B; background:#FAEEDA; border-radius:999px; padding:1px 6px; margin-bottom:3px; }
+  .pmenu { margin-top:8px; padding:10px; border:1px solid var(--line); border-radius:10px; }
+  .pmenu p { margin:0 0 8px; font-size:13px; color:var(--tx); }
+  .shead { position:sticky; top:-16px; margin:-16px -16px 8px; padding:14px 8px 8px 16px; background:#fff; display:flex; align-items:center; gap:8px; z-index:2; border-bottom:1px solid transparent; }
+  .shead h2 { flex:1; margin:0; }
+  .xbtn { flex:none; width:40px; height:40px; border:none; border-radius:50%; background:#f1f2f4; color:#4b5563; font-size:20px; line-height:40px; }
   .toast { position:fixed; left:50%; bottom:130px; transform:translateX(-50%); background:#333; color:#fff; font-size:13px; padding:8px 14px; border-radius:999px; display:none; z-index:20; white-space:nowrap; }
 </style>
 </head>
@@ -129,6 +141,10 @@ function whoBadge(key) {
   const b = el('span', 'who', u.label); b.style.background = u.bg; b.style.color = u.fg; b.title = u.name;
   return b;
 }
+const productsOf = name => (state.products || []).filter(p => norm(p.name) === norm(name))
+  .sort((a, b) => (b.always - a.always) || (b.last - a.last));
+const sameProduct = (i, p) => p && ((p.product && norm(p.product) === norm(i.product)) || (!p.product && p.photoId && p.photoId === i.photoId));
+const alwaysOf = name => productsOf(name).find(p => p.always);
 const histOf = name => (state.history || []).find(h => norm(h.name) === norm(name));
 const isOpen = name => state.items.find(i => !i.done && norm(i.name) === norm(name));
 
@@ -202,7 +218,7 @@ function itemRow(i) {
   if (i.product) {
     const p = el('span', 'prod', i.product);
     const h = histOf(i.name);
-    if (h && h.always) p.prepend(el('span', 'al', '★ '));
+    if (sameProduct(i, alwaysOf(i.name))) p.prepend(el('span', 'al', '★ '));
     txt.append(p);
   }
   chk.append(el('span', 'box', i.done ? '✓' : ''), txt);
@@ -273,7 +289,7 @@ $('addInput').addEventListener('input', renderSuggest);
 function openDupSheet(dups) {
   $('toast').style.display = 'none';
   const b = $('dupSheetBody'); b.innerHTML = '';
-  b.append(el('h2', '', 'もう入っています'));
+  b.append(sheetHead('もう入っています'));
   dups.forEach(d => {
     const now = d.existingQty ? `（${d.existingPlace}・${d.existingQty}）` : `（${d.existingPlace}）`;
     b.append(el('p', '', `「${d.name}」はリストに入っています${now}`));
@@ -377,7 +393,7 @@ function openItemSheet(i, focus) {
   const b = $('itemSheetBody'); b.innerHTML = '';
   const h = histOf(i.name);
 
-  b.append(el('h2', '', i.name));
+  b.append(sheetHead(i.name));
   const u = userOf(i.addedBy);
   if (u) {
     const d = new Date(i.addedAt);
@@ -398,21 +414,49 @@ function openItemSheet(i, focus) {
   b.append(grid, save);
 
   // 前回の商品・いつもこれ
-  b.append(el('div', 'label', '商品の指定'));
-  const pr = el('div', 'chips');
-  if (h && (h.product || h.hasPhoto) && !i.product && !i.photoId) {
-    const last = el('button', 'btn ghost', '前回：' + (h.product || '写真の商品') + ' にする');
-    last.onclick = () => { closeSheets(); toast('前回の商品を付けました'); api('applyLast', { id: i.id }); };
-    pr.append(last);
+  // 前に買った商品（タップで付ける・長押しでいつもこれ／消す）
+  b.append(el('div', 'label', '前に買った商品（タップで付ける）'));
+  const plist = productsOf(i.name);
+  const menu = el('div', 'pmenu'); menu.style.display = 'none';
+  if (plist.length) {
+    const row = el('div', 'pcards');
+    plist.forEach(p => {
+      const c = el('button', 'pcard' + (sameProduct(i, p) ? ' cur' : ''));
+      if (p.thumb) { const im = el('img', 'pimg'); im.src = p.thumb; im.alt = p.product || i.name; c.append(im); }
+      else c.append(el('div', 'pimg', (i.name || '?').slice(0, 1)));
+      const cap = el('div', 'pcap');
+      if (p.always) cap.append(el('span', 'pal', '★ いつもこれ'), el('br'));
+      cap.append(el('span', '', p.product || '商品名なし'));
+      const d = p.last ? new Date(p.last) : null;
+      cap.append(el('small', '', (p.count ? p.count + '回' : '') + (d ? '・' + (d.getMonth() + 1) + '/' + d.getDate() : '')));
+      if (!p.product) cap.firstChild.style.color = 'var(--sub)';
+      c.append(cap);
+      // 長押しでメニュー、短いタップで付ける
+      let timer = null, longed = false;
+      const start = () => { longed = false; timer = setTimeout(() => { longed = true; openProductMenu(menu, i, p); }, 500); };
+      const cancel = () => clearTimeout(timer);
+      c.addEventListener('touchstart', start, { passive: true });
+      c.addEventListener('touchend', cancel); c.addEventListener('touchmove', cancel);
+      c.addEventListener('mousedown', start); c.addEventListener('mouseup', cancel); c.addEventListener('mouseleave', cancel);
+      c.addEventListener('contextmenu', e => e.preventDefault());
+      c.onclick = () => {
+        if (longed) return;
+        Object.assign(i, { product: p.product, photoId: p.photoId, thumb: p.thumb });
+        closeSheets(); render(); toast((p.product || '前の商品') + ' を付けました');
+        api('applyProduct', { id: i.id, key: p.key });
+      };
+      row.append(c);
+    });
+    b.append(row, menu);
+  } else {
+    b.append(el('p', '', '商品名か写真を付けて買うと、ここに残ります。'));
   }
-  if (i.product || i.photoId || (h && h.always)) {
-    const on = !!(h && h.always);
-    const al = el('button', 'btn ' + (on ? 'on' : 'ghost'), on ? '★ いつもこれ（解除する）' : '☆ いつもこれにする');
-    al.onclick = () => { closeSheets(); toast(on ? 'いつもこれを解除しました' : '次からもこの商品を付けます'); api('always', { id: i.id, always: !on }); };
-    pr.append(al);
+  if ((i.product || i.photoId) && !sameProduct(i, alwaysOf(i.name))) {
+    const al = el('button', 'btn ghost', '☆ 今の商品をいつもこれにする');
+    al.style.marginTop = '8px';
+    al.onclick = () => { closeSheets(); toast('次からもこの商品を付けます'); api('always', { id: i.id, always: true }); };
+    b.append(al);
   }
-  if (pr.children.length) b.append(pr);
-  else b.append(el('p', '', '写真か商品名を付けると、「いつもこれ」にできます。'));
 
   // 写真
   b.append(el('div', 'label', '写真'));
@@ -452,6 +496,21 @@ function openItemSheet(i, focus) {
 
   $('itemSheet').classList.add('show');
   if (focus === 'qty') setTimeout(() => fQty.focus(), 50);
+}
+
+function openProductMenu(menu, i, p) {
+  menu.innerHTML = '';
+  menu.append(el('p', '', p.product || '商品名なし'));
+  const chips = el('div', 'chips');
+  const al = el('button', 'btn ' + (p.always ? 'on' : 'ghost'), p.always ? '★ いつもこれを解除' : '☆ いつもこれにする');
+  al.onclick = () => { closeSheets(); toast(p.always ? 'いつもこれを解除しました' : '次からもこの商品を付けます'); api('productAlways', { key: p.key, always: !p.always }); };
+  const del = el('button', 'btn danger', '記録から消す');
+  del.onclick = () => { state.products = state.products.filter(x => x.key !== p.key); closeSheets(); toast('記録から消しました'); api('deleteProduct', { key: p.key }); };
+  const cancel = el('button', 'btn ghost', 'やめる');
+  cancel.onclick = () => { menu.style.display = 'none'; };
+  chips.append(al, del, cancel);
+  menu.append(chips);
+  menu.style.display = 'block';
 }
 
 /* ===== 写真 ===== */
@@ -520,7 +579,7 @@ $('viewer').onclick = () => $('viewer').classList.remove('show');
 
 function openPlaceSheet() {
   const b = $('placeSheetBody'); b.innerHTML = '';
-  b.append(el('h2', '', '場所の設定'));
+  b.append(sheetHead('場所の設定'));
   state.places.forEach((p, idx) => {
     const row = el('div', 'row');
     const dot = el('span'); dot.style.cssText = `width:10px;height:10px;border-radius:50%;flex:none;background:${colorOf(p)}`;
@@ -544,6 +603,15 @@ function openPlaceSheet() {
   addRow.append(ni, nb);
   b.append(el('div', 'label', '場所を追加'), addRow);
   $('placeSheet').classList.add('show');
+}
+
+// シートの見出し。右上の × で閉じる（スクロールしても上に残る）
+function sheetHead(title) {
+  const h = el('div', 'shead');
+  const x = el('button', 'xbtn', '×'); x.setAttribute('aria-label', '閉じる'); x.type = 'button';
+  x.onclick = closeSheets;
+  h.append(el('h2', '', title), x);
+  return h;
 }
 
 function closeSheets() { document.querySelectorAll('.sheet-bg').forEach(s => s.classList.remove('show')); }
