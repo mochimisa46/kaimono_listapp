@@ -92,7 +92,7 @@
 </head>
 <body>
 <header>
-  <div class="top"><h1>買い物リスト</h1><div class="tools"><button class="allbtn" id="allBtn">すべて</button><button class="iconbtn" id="gear" aria-label="場所の設定">⚙︎</button></div></div>
+  <div class="top"><h1>買い物リスト</h1><div class="tools"><button class="allbtn" id="allBtn">すべて</button><button class="iconbtn" id="gear" aria-label="ジャンルの設定">⚙︎</button></div></div>
   <div class="tabs" id="tabs"></div>
 </header>
 <main id="main"><div class="msg">読み込み中…</div></main>
@@ -126,7 +126,7 @@ let reqAdd = new Set();      // リストにない「そろそろ」品目の名
 let reqInit = false;
 const dayKey = (t) => { const d = t ? new Date(t) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const isReq = i => !!i.reqId && !i.done;
-let current = localStorage.getItem('place') || '';
+let current = localStorage.getItem('place') || '__all__'; // 最初は全部（ジャンルの見出し付き）
 let seq = 0;
 
 const $ = id => document.getElementById(id);
@@ -202,9 +202,30 @@ function render() {
   const done = list.filter(i => i.done).sort(sortFn);
   const shopper = state.shopper && userOf(state.shopper);
   if (shopper) main.append(el('div', 'banner', (state.shopper === state.me ? 'あなた' : shopper.name + 'さん') + 'が今日の買い物に行きます'));
-  if (!list.length) { main.append(el('div', 'empty', current === ALL ? '買うものはありません' : current + 'で買うものはありません')); return; }
-  todo.forEach(i => main.append(itemRow(i)));
+  if (!list.length) { main.append(el('div', 'empty', current === ALL ? '買うものはありません' : current + 'の品目はありません')); return; }
+  if (current === ALL) {
+    // ジャンルごとに見出しを付けて並べる（頼まれたものは一番上にまとめる）
+    const req = todo.filter(isReq);
+    if (req.length) { main.append(genreHead('頼まれたもの', '#f0b429', req.length)); req.forEach(i => main.append(itemRow(i))); }
+    state.places.forEach(p => {
+      const l = todo.filter(i => i.place === p && !isReq(i));
+      if (!l.length) return;
+      main.append(genreHead(p, colorOf(p), l.length));
+      l.forEach(i => main.append(itemRow(i)));
+    });
+  } else {
+    todo.forEach(i => main.append(itemRow(i)));
+  }
   if (done.length) { main.append(el('div', 'sep', '購入済み（タップで戻す）')); done.forEach(i => main.append(itemRow(i))); }
+}
+
+function genreHead(name, color, n) {
+  const h = el('div', 'sep');
+  h.style.cssText = 'display:flex;align-items:center;gap:6px;font-weight:600;color:var(--tx)';
+  const d = el('span'); d.style.cssText = `width:8px;height:8px;border-radius:50%;background:${color}`;
+  h.append(d, el('span', '', name), el('span', '', String(n)));
+  h.lastChild.style.cssText = 'color:var(--sub);font-weight:400';
+  return h;
 }
 
 function itemRow(i) {
@@ -261,7 +282,7 @@ function renderSuggest() {
   });
 }
 
-// 先に画面に出しておく（重複しそうなものと、場所が決まらない「すべて」タブでは出さない）
+// 先に画面に出しておく（重複しそうなものと、ジャンルが決まらない「すべて」では出さない）
 function addText(text, place, force) {
   if (place) {
     let n = 0;
@@ -473,9 +494,9 @@ function openItemSheet(i, focus) {
   }
   b.append(ph);
 
-  // 場所・定番・削除
+  // ジャンル・定番・削除
   if (state.places.length > 1) {
-    b.append(el('div', 'label', '場所を移動'));
+    b.append(el('div', 'label', 'ジャンルを変える'));
     const chips = el('div', 'chips');
     state.places.filter(p => p !== i.place).forEach(p => {
       const c = el('button', 'btn ghost', p);
@@ -575,11 +596,11 @@ async function openViewer(i) {
 }
 $('viewer').onclick = () => $('viewer').classList.remove('show');
 
-/* ===== 場所の設定 ===== */
+/* ===== ジャンルの設定 ===== */
 
 function openPlaceSheet() {
   const b = $('placeSheetBody'); b.innerHTML = '';
-  b.append(sheetHead('場所の設定'));
+  b.append(sheetHead('ジャンルの設定'));
   state.places.forEach((p, idx) => {
     const row = el('div', 'row');
     const dot = el('span'); dot.style.cssText = `width:10px;height:10px;border-radius:50%;flex:none;background:${colorOf(p)}`;
@@ -590,18 +611,18 @@ function openPlaceSheet() {
     const del = el('button', 'iconbtn', '✕');
     del.onclick = () => {
       const left = state.items.filter(i => i.place === p && !i.done).length;
-      if (state.places.length === 1) return toast('場所は最低1つ必要です');
+      if (state.places.length === 1) return toast('ジャンルは最低1つ必要です');
       if (left && !confirm(`「${p}」の未購入${left}品は「${state.places.find(x => x !== p)}」に移ります。削除しますか？`)) return;
       api('deletePlace', { name: p }); closeSheets();
     };
     row.append(dot, inp, up, del); b.append(row);
   });
   const addRow = el('div', 'row');
-  const ni = el('input'); ni.placeholder = '新しい場所（例: 100均）';
+  const ni = el('input'); ni.placeholder = '新しいジャンル（例: ペット用品）';
   const nb = el('button', 'btn', '追加');
   nb.onclick = () => { const v = ni.value.trim(); if (!v) return; api('addPlace', { name: v }); closeSheets(); toast(v + 'を追加しました'); };
   addRow.append(ni, nb);
-  b.append(el('div', 'label', '場所を追加'), addRow);
+  b.append(el('div', 'label', 'ジャンルを追加'), addRow);
   $('placeSheet').classList.add('show');
 }
 
